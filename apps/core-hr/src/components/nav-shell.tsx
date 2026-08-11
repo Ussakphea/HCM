@@ -7,6 +7,9 @@ import { clearToken, getToken } from "@/lib/api";
 const LINKS = [
   { href: "/entities", label: "Entities" },
   { href: "/employees", label: "Employees" },
+  { href: "/approvals", label: "Approvals" },
+  { href: "/leave", label: "Leave" },
+  { href: "/attendance", label: "Attendance" },
 ];
 
 export function NavShell({ children }: { children: React.ReactNode }) {

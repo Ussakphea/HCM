@@ -57,6 +57,7 @@ export interface LoginResponse {
 
 export interface MyEmployee {
   id: string;
+  entityId: string;
   employeeNumber: string;
   firstName: string;
   lastName: string;
@@ -76,4 +77,33 @@ export interface WorkflowRequestSummary {
   payload: Record<string, unknown>;
   submittedAt: string | null;
   decidedAt: string | null;
+}
+
+export interface LeaveType {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface LeaveBalance {
+  id: string;
+  leaveTypeId: string;
+  year: number;
+  openingDays: string;
+  usedDays: string;
+  leaveType: LeaveType;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  date: string;
+  clockIn: string | null;
+  clockOut: string | null;
+  status: string;
+}
+
+export interface OvertimeClaim {
+  id: string;
+  date: string;
+  hours: string;
 }

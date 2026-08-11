@@ -159,13 +159,37 @@ jobs:
         run: flutter test
 
   e2e:
-    name: e2e — Playwright
-    needs: [changes, core-hr]
+    name: e2e — Playwright (full stack)
+    needs: [changes, api, core-hr, ess]
     if: |
       always() &&
       needs.changes.outputs.e2e == 'true' &&
-      (needs.core-hr.result == 'success' || needs.core-hr.result == 'skipped')
+      (needs.api.result == 'success' || needs.api.result == 'skipped') &&
+      (needs.core-hr.result == 'success' || needs.core-hr.result == 'skipped') &&
+      (needs.ess.result == 'success' || needs.ess.result == 'skipped')
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hcm_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/hcm_e2e?sslmode=disable
+      JWT_SECRET: e2e-only-secret
+      ADMIN_SEED_PASSWORD: e2e-admin-password
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api/v1
+      API_URL: http://localhost:3000/api/v1
+      CORE_HR_URL: http://localhost:3001
+      ESS_URL: http://localhost:3002
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -175,9 +199,28 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
         working-directory: e2e
+
+      # --- API: real Postgres, migrated and seeded, then running in the background ---
+      - name: Generate Prisma client
+        working-directory: apps/api
+        run: npx prisma generate
+      - name: Apply migrations
+        working-directory: apps/api
+        run: npx prisma migrate deploy
+      - name: Seed a dev entity + admin (needed to bootstrap fixtures)
+        working-directory: apps/api
+        run: npx tsx prisma/seed.ts
+      - run: npm run build --workspace=api
+      - run: npm run start:prod --workspace=api &
+      - run: npx wait-on http://localhost:3000/api/docs
+
+      # --- Core HR + ESS, both needed for the cross-app leave lifecycle test ---
       - run: npm run build --workspace=core-hr
       - run: npm run start --workspace=core-hr &
-      - run: npx wait-on http://localhost:3001
+      - run: npm run build --workspace=ess
+      - run: npm run start --workspace=ess &
+      - run: npx wait-on http://localhost:3001 http://localhost:3002
+
       - run: npm run test --workspace=e2e
       - uses: actions/upload-artifact@v4
         if: always()

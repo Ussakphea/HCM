@@ -14,6 +14,8 @@ export const PERMISSIONS = {
   WORKFLOW_APPROVE: 'workflow:approve',
   WORKFLOW_ADMIN: 'workflow:admin', // manage workflow definitions/steps
   AUDIT_READ: 'audit:read',
+  LEAVE_ADMIN: 'leave:admin', // manage leave types/policies/balances
+  ATTENDANCE_READ: 'attendance:read',
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

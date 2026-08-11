@@ -33,12 +33,16 @@ model LegalEntity {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  orgUnits         OrgUnit[]
-  positions        Position[]
-  employees        Employee[]
-  roleAssignments  RoleAssignment[]
-  workflowDefs     WorkflowDefinition[]
-  workflowRequests WorkflowRequest[]
+  orgUnits          OrgUnit[]
+  positions         Position[]
+  employees         Employee[]
+  roleAssignments   RoleAssignment[]
+  workflowDefs      WorkflowDefinition[]
+  workflowRequests  WorkflowRequest[]
+  leaveTypes        LeaveType[]
+  leavePolicies     LeavePolicy[]
+  attendanceRecords AttendanceRecord[]
+  overtimeClaims    OvertimeClaim[]
 
   @@map("legal_entities")
 }
@@ -130,9 +134,12 @@ model Employee {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  user             User?
-  approvalsGiven   WorkflowApproval[]
-  workflowRequests WorkflowRequest[]  @relation("RequestedBy")
+  user              User?
+  approvalsGiven    WorkflowApproval[]
+  workflowRequests  WorkflowRequest[]  @relation("RequestedBy")
+  leaveBalances     LeaveBalance[]
+  attendanceRecords AttendanceRecord[]
+  overtimeClaims    OvertimeClaim[]
 
   @@unique([entityId, employeeNumber])
   @@index([entityId])
@@ -316,7 +323,8 @@ model WorkflowRequest {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  approvals WorkflowApproval[]
+  approvals     WorkflowApproval[]
+  overtimeClaim OvertimeClaim?
 
   @@index([entityId])
   @@index([requestedById])
@@ -362,4 +370,136 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([occurredAt])
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — Leave, Attendance, Overtime
+//
+// Leave and Overtime requests submit through the same WorkflowRequest engine
+// from Phase 1 (requestType LEAVE / OVERTIME) — nothing here reimplements
+// approval routing. These models hold the domain data the engine doesn't
+// need to know about: leave balances, and what an approved overtime claim
+// is worth in hours for payroll input later.
+// ---------------------------------------------------------------------------
+
+model LeaveType {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  code     String
+  name     String
+  isPaid   Boolean @default(true) @map("is_paid")
+  isActive Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  policies LeavePolicy[]
+  balances LeaveBalance[]
+
+  @@unique([entityId, code])
+  @@index([entityId])
+  @@map("leave_types")
+}
+
+/// How many days per year this leave type grants. A data record, not code —
+/// changing an entitlement is a row edit, not a deploy.
+model LeavePolicy {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  leaveTypeId String    @map("leave_type_id")
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id])
+
+  annualEntitlementDays Decimal @map("annual_entitlement_days") @db.Decimal(5, 2)
+  isActive              Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([entityId, leaveTypeId])
+  @@index([entityId])
+  @@map("leave_policies")
+}
+
+/// One employee's running balance for one leave type in one year. Phase 2
+/// doesn't automate monthly accrual — an admin sets the opening balance
+/// (typically from the policy's annual entitlement) and it's debited as
+/// leave requests against this type get approved.
+model LeaveBalance {
+  id         String   @id @default(uuid())
+  employeeId String   @map("employee_id")
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  leaveTypeId String    @map("leave_type_id")
+  leaveType   LeaveType @relation(fields: [leaveTypeId], references: [id])
+
+  year        Int
+  openingDays Decimal @map("opening_days") @db.Decimal(5, 2)
+  usedDays    Decimal @default(0) @map("used_days") @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@index([employeeId])
+  @@map("leave_balances")
+}
+
+enum AttendanceStatus {
+  ON_TIME
+  LATE
+  ABSENT
+  HALF_DAY
+}
+
+/// Exception-based attendance (Oracle HCM pattern): every clock-in gets a
+/// status computed against the entity's expected start time, so admins only
+/// need to look at LATE/ABSENT/HALF_DAY rows, not every row.
+model AttendanceRecord {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  employeeId String   @map("employee_id")
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  date     DateTime         @db.Date
+  clockIn  DateTime?        @map("clock_in")
+  clockOut DateTime?        @map("clock_out")
+  status   AttendanceStatus @default(ON_TIME)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([entityId])
+  @@index([date])
+  @@map("attendance_records")
+}
+
+/// Created when an OVERTIME workflow request is approved. The workflow
+/// request is the approval trail; this is the payroll-input-shaped record
+/// a future Payroll module reads.
+model OvertimeClaim {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  employeeId String   @map("employee_id")
+  employee   Employee @relation(fields: [employeeId], references: [id])
+
+  workflowRequestId String          @unique @map("workflow_request_id")
+  workflowRequest   WorkflowRequest @relation(fields: [workflowRequestId], references: [id])
+
+  date  DateTime @db.Date
+  hours Decimal  @db.Decimal(4, 2)
+
+  createdAt DateTime @default(now())
+
+  @@index([entityId])
+  @@index([employeeId])
+  @@map("overtime_claims")
 }

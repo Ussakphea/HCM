@@ -84,3 +84,45 @@ export interface LoginResponse {
   accessToken: string;
   user: { id: string; email: string; employeeId: string | null };
 }
+
+export interface Role {
+  id: string;
+  key: string;
+  name: string;
+}
+
+export interface LeaveType {
+  id: string;
+  entityId: string;
+  code: string;
+  name: string;
+  isPaid: boolean;
+}
+
+export interface LeavePolicy {
+  id: string;
+  entityId: string;
+  leaveTypeId: string;
+  annualEntitlementDays: string;
+  leaveType: LeaveType;
+}
+
+export interface WorkflowRequest {
+  id: string;
+  entityId: string;
+  requestType: "LEAVE" | "OVERTIME" | "TRAVEL" | "EXPENSE" | "PROFILE_CHANGE";
+  status: string;
+  currentStep: number;
+  payload: Record<string, unknown>;
+  submittedAt: string | null;
+  requestedBy?: { firstName: string; lastName: string; employeeNumber: string };
+}
+
+export interface AttendanceRecord {
+  id: string;
+  date: string;
+  clockIn: string | null;
+  clockOut: string | null;
+  status: string;
+  employee?: { firstName: string; lastName: string; employeeNumber: string };
+}

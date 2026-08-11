@@ -34,7 +34,9 @@ async function main() {
   await admin.query(
     "DO $$ BEGIN CREATE ROLE hcm_rls_check LOGIN PASSWORD 'hcm_rls_check'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;",
   );
-  await admin.query('GRANT SELECT, INSERT, DELETE ON legal_entities, org_units TO hcm_rls_check');
+  await admin.query(
+    'GRANT SELECT, INSERT, DELETE ON legal_entities, org_units, leave_types TO hcm_rls_check',
+  );
 
   const e1 = await admin.query(
     'INSERT INTO legal_entities (id, code, name, "updatedAt") VALUES (gen_random_uuid(), $1, $1, now()) RETURNING id',
@@ -55,6 +57,14 @@ async function main() {
     'INSERT INTO org_units (id, entity_id, name, code, "updatedAt") VALUES (gen_random_uuid(), $1, $2, $2, now())',
     [e2id, 'HQ'],
   );
+  await admin.query(
+    'INSERT INTO leave_types (id, entity_id, code, name, "updatedAt") VALUES (gen_random_uuid(), $1, $2, $2, now())',
+    [e1id, 'ANNUAL'],
+  );
+  await admin.query(
+    'INSERT INTO leave_types (id, entity_id, code, name, "updatedAt") VALUES (gen_random_uuid(), $1, $2, $2, now())',
+    [e2id, 'ANNUAL'],
+  );
 
   const appUrl = new URL(adminUrl);
   appUrl.username = 'hcm_rls_check';
@@ -63,19 +73,31 @@ async function main() {
   await app.connect();
 
   const noContext = await app.query('SELECT count(*) FROM org_units');
-  assert(noContext.rows[0].count === '0', 'no rows visible with no entity context set (fail closed)');
+  assert(noContext.rows[0].count === '0', 'org_units: no rows visible with no entity context set (fail closed)');
+
+  const noContextLeaveTypes = await app.query('SELECT count(*) FROM leave_types');
+  assert(
+    noContextLeaveTypes.rows[0].count === '0',
+    'leave_types (Phase 2): no rows visible with no entity context set (fail closed)',
+  );
 
   await app.query('BEGIN');
   await app.query("SELECT set_config('app.current_entity_id', $1, true)", [e1id]);
   const scoped = await app.query('SELECT entity_id FROM org_units');
   assert(
     scoped.rows.length === 1 && scoped.rows[0].entity_id === e1id,
-    'exactly the scoped entity\'s row is visible when app.current_entity_id is set',
+    'org_units: exactly the scoped entity\'s row is visible when app.current_entity_id is set',
+  );
+  const scopedLeaveTypes = await app.query('SELECT entity_id FROM leave_types');
+  assert(
+    scopedLeaveTypes.rows.length === 1 && scopedLeaveTypes.rows[0].entity_id === e1id,
+    'leave_types (Phase 2): exactly the scoped entity\'s row is visible when app.current_entity_id is set',
   );
   await app.query('COMMIT');
 
   await app.end();
 
+  await admin.query('DELETE FROM leave_types WHERE entity_id IN ($1, $2)', [e1id, e2id]);
   await admin.query('DELETE FROM org_units WHERE entity_id IN ($1, $2)', [e1id, e2id]);
   await admin.query('DELETE FROM legal_entities WHERE id IN ($1, $2)', [e1id, e2id]);
   await admin.end();

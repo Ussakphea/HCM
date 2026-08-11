@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
@@ -39,6 +47,15 @@ export class WorkflowController {
   @Get('requests/mine')
   mine(@CurrentUser() user: CurrentUserPayload) {
     return this.workflow.myRequests(user.id);
+  }
+
+  /** Requests in this entity currently awaiting a decision from the caller. */
+  @Get('requests/pending')
+  pending(
+    @Query('entityId') entityId: string,
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.workflow.pendingApprovals(user.id, entityId);
   }
 
   /**

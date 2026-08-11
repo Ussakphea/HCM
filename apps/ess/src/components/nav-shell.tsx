@@ -4,7 +4,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { clearToken, getToken } from "@/lib/api";
 
-const LINKS = [{ href: "/profile", label: "My Profile" }];
+const LINKS = [
+  { href: "/profile", label: "My Profile" },
+  { href: "/leave", label: "Leave" },
+  { href: "/attendance", label: "Attendance" },
+  { href: "/overtime", label: "Overtime" },
+  { href: "/requests", label: "My Requests" },
+];
 
 export function NavShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -23,7 +29,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-full flex-col">
       <header className="border-b" style={{ borderColor: "var(--color-border)" }}>
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-4">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-8">
             <span className="font-semibold tracking-tight">HCM · ESS</span>
             <nav className="flex gap-5 text-sm">
@@ -51,7 +57,7 @@ export function NavShell({ children }: { children: React.ReactNode }) {
           ) : null}
         </div>
       </header>
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-8">{children}</main>
+      <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-8">{children}</main>
     </div>
   );
 }

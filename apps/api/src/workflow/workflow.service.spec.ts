@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { WorkflowService } from './workflow.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -14,6 +15,7 @@ describe('WorkflowService.decide — approver resolution', () => {
     roleAssignment: { findFirst: jest.Mock };
   };
   let audit: { log: jest.Mock };
+  let events: { emit: jest.Mock };
 
   const entityId = 'entity-1';
   const managerId = 'employee-manager';
@@ -45,12 +47,14 @@ describe('WorkflowService.decide — approver resolution', () => {
       roleAssignment: { findFirst: jest.fn() },
     };
     audit = { log: jest.fn() };
+    events = { emit: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         WorkflowService,
         { provide: PrismaService, useValue: prisma },
         { provide: AuditService, useValue: audit },
+        { provide: EventEmitter2, useValue: events },
       ],
     }).compile();
 
@@ -80,6 +84,23 @@ describe('WorkflowService.decide — approver resolution', () => {
         data: { status: 'APPROVED', decidedAt: expect.any(Date) },
       }),
     );
+    expect(events.emit).toHaveBeenCalledWith(
+      'workflow.request.approved',
+      expect.objectContaining({ requestId, entityId }),
+    );
+  });
+
+  it('does not emit an approval event when a request is rejected instead', async () => {
+    prisma.user.findUnique.mockResolvedValue({ employeeId: managerId });
+    prisma.workflowRequest.findUnique.mockResolvedValue(baseRequest());
+    prisma.workflowRequest.update.mockResolvedValue({
+      status: 'REJECTED',
+      currentStep: 1,
+    });
+
+    await service.decide('user-manager', requestId, 'REJECT');
+
+    expect(events.emit).not.toHaveBeenCalled();
   });
 
   it("rejects an approval attempt from someone who is not the requester's manager", async () => {

@@ -4,16 +4,22 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateWorkflowDefinitionDto } from './dto/create-workflow-definition.dto';
 import { SubmitRequestDto } from './dto/submit-request.dto';
+import {
+  WORKFLOW_REQUEST_APPROVED,
+  WorkflowRequestApprovedEvent,
+} from './events/workflow-request-approved.event';
 
 @Injectable()
 export class WorkflowService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async createDefinition(
@@ -163,6 +169,19 @@ export class WorkflowService {
       after: { status: updated.status, currentStep: updated.currentStep },
     });
 
+    if (updated.status === 'APPROVED') {
+      this.events.emit(
+        WORKFLOW_REQUEST_APPROVED,
+        new WorkflowRequestApprovedEvent(
+          request.id,
+          request.entityId,
+          request.requestType,
+          request.requestedById,
+          request.payload as Record<string, unknown>,
+        ),
+      );
+    }
+
     return updated;
   }
 
@@ -177,6 +196,45 @@ export class WorkflowService {
       where: { requestedById: user.employeeId },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  /**
+   * Requests in `entityId` currently awaiting a decision from `actorUserId`
+   * specifically — resolved the same way `decide()` checks whether an
+   * approval attempt is valid, just run as a filter instead of a gate. This
+   * is the Phase 1 gap: without it, an approver has no way to discover what
+   * needs their attention short of already knowing a request's id.
+   */
+  async pendingApprovals(actorUserId: string, entityId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: actorUserId },
+    });
+    if (!user?.employeeId) {
+      return [];
+    }
+
+    const requests = await this.prisma.workflowRequest.findMany({
+      where: { entityId, status: { in: ['SUBMITTED', 'IN_APPROVAL'] } },
+      include: {
+        requestedBy: true,
+        workflowDefinition: {
+          include: { steps: { orderBy: { stepOrder: 'asc' } } },
+        },
+      },
+      orderBy: { submittedAt: 'asc' },
+    });
+
+    const pending: typeof requests = [];
+    for (const request of requests) {
+      const stepDef = request.workflowDefinition.steps.find(
+        (s) => s.stepOrder === request.currentStep,
+      );
+      if (!stepDef) continue;
+      if (await this.isValidApprover(stepDef, request, user.employeeId)) {
+        pending.push(request);
+      }
+    }
+    return pending;
   }
 
   private async requireEmployeeId(userId: string): Promise<string> {
