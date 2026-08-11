@@ -3,3 +3,10 @@ node_modules
 .env
 
 /generated/prisma
+
+# Vendor-generated AI-tool skill docs from `prisma init`/`prisma generate` — regenerable
+# reference material, not our source. Tripled across tool conventions we mostly don't use.
+/.agents/skills
+/.claude/skills
+/.windsurf/skills
+skills-lock.json
