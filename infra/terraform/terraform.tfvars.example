@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored) and adjust per environment.
+# Or pass -var-file=dev.tfvars / staging.tfvars / prod.tfvars per environment.
+
+aws_region        = "ap-southeast-1"
+environment       = "dev"
+db_instance_class = "db.t4g.micro"
