@@ -21,5 +21,9 @@
     "noImplicitAny": false,
     "strictBindCallApply": false,
     "noFallthroughCasesInSwitch": false
-  }
+  },
+  // seed.ts and verify-rls.ts are standalone scripts run via `tsx`, independent of
+  // Nest's own build — excluding them here keeps a script-only type error (or a
+  // missing runtime env var check) from blocking `nest start --watch`/`nest build`.
+  "exclude": ["node_modules", "prisma/seed.ts", "prisma/verify-rls.ts"]
 }

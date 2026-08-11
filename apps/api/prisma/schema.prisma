@@ -1,0 +1,365 @@
+// HCM Platform — Phase 1 domain model
+// Bounded contexts covered here: Org/Entity, Employee Master, RBAC,
+// the generic Workflow & Approval Engine, and the audit trail.
+// Everything else (Leave, Payroll, Recruitment, ...) is a later phase built on top of this.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "cjs" // matches this NestJS app's CommonJS build (tsconfig "module": "nodenext", no "type": "module")
+}
+
+// Connection URL lives in prisma.config.ts (for the CLI/migrations) and is passed
+// to PrismaClient via a driver adapter at runtime (see src/prisma/prisma.service.ts) —
+// Prisma 7 no longer accepts `url` directly in this block.
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Org & Entity — multi-company base
+// ---------------------------------------------------------------------------
+
+/// A legal entity / subsidiary under the parent organization. This is the
+/// payroll- and statutory-compliance boundary — NOT the same as the reporting
+/// org tree (see OrgUnit), which can cross legal entities.
+model LegalEntity {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  country   String   @default("KH")
+  currency  String   @default("KHR")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orgUnits         OrgUnit[]
+  positions        Position[]
+  employees        Employee[]
+  roleAssignments  RoleAssignment[]
+  workflowDefs     WorkflowDefinition[]
+  workflowRequests WorkflowRequest[]
+
+  @@map("legal_entities")
+}
+
+/// Reporting org hierarchy (Company > Division > Department > Team). Decoupled
+/// from LegalEntity on purpose — an employee's reporting line and their
+/// payroll entity are independent facts (Workday's org model).
+model OrgUnit {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  name     String
+  code     String
+  parentId String?   @map("parent_id")
+  parent   OrgUnit?  @relation("OrgUnitHierarchy", fields: [parentId], references: [id])
+  children OrgUnit[] @relation("OrgUnitHierarchy")
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  positions Position[]
+  employees Employee[]
+
+  @@unique([entityId, code])
+  @@index([entityId])
+  @@map("org_units")
+}
+
+/// Headcount control: hiring fills an approved position, not a bare vacancy
+/// note (Oracle HCM / Workday pattern).
+model Position {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  orgUnitId String  @map("org_unit_id")
+  orgUnit   OrgUnit @relation(fields: [orgUnitId], references: [id])
+
+  title     String
+  headcount Int      @default(1)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  employees Employee[]
+
+  @@index([entityId])
+  @@index([orgUnitId])
+  @@map("positions")
+}
+
+// ---------------------------------------------------------------------------
+// Employee Master — single source of truth every module reads from
+// ---------------------------------------------------------------------------
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  TERMINATED
+}
+
+model Employee {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  employeeNumber String    @unique @map("employee_number")
+  firstName      String    @map("first_name")
+  lastName       String    @map("last_name")
+  personalEmail  String?   @map("personal_email")
+  phone          String?
+  dateOfBirth    DateTime? @map("date_of_birth")
+  hireDate       DateTime  @map("hire_date")
+
+  orgUnitId String?  @map("org_unit_id")
+  orgUnit   OrgUnit? @relation(fields: [orgUnitId], references: [id])
+
+  positionId String?   @map("position_id")
+  position   Position? @relation(fields: [positionId], references: [id])
+
+  managerId String?    @map("manager_id")
+  manager   Employee?  @relation("EmployeeManager", fields: [managerId], references: [id])
+  reports   Employee[] @relation("EmployeeManager")
+
+  status    EmploymentStatus @default(ACTIVE)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  user             User?
+  approvalsGiven   WorkflowApproval[]
+  workflowRequests WorkflowRequest[]  @relation("RequestedBy")
+
+  @@unique([entityId, employeeNumber])
+  @@index([entityId])
+  @@index([managerId])
+  @@map("employees")
+}
+
+// ---------------------------------------------------------------------------
+// Auth identity + RBAC
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  employeeId String?   @unique @map("employee_id")
+  employee   Employee? @relation(fields: [employeeId], references: [id])
+
+  roleAssignments RoleAssignment[]
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+/// Roles are global definitions (e.g. "HR Admin", "Manager", "Employee");
+/// WHERE a role applies is captured by RoleAssignment.entityId, not by the
+/// role itself — so "HR Admin" doesn't need to be redefined per company.
+model Role {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+
+  permissions             RolePermission[]
+  assignments             RoleAssignment[]
+  workflowStepDefinitions WorkflowStepDefinition[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid())
+  key         String  @unique // e.g. "employee:write", "payroll:run"
+  description String?
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String     @map("permission_id")
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+/// A user's role, scoped to one legal entity. The same person can be "HR Admin"
+/// in one subsidiary and plain "Employee" in another.
+model RoleAssignment {
+  id       String      @id @default(uuid())
+  userId   String      @map("user_id")
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId   String      @map("role_id")
+  role     Role        @relation(fields: [roleId], references: [id])
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, roleId, entityId])
+  @@index([entityId])
+  @@map("role_assignments")
+}
+
+// ---------------------------------------------------------------------------
+// Generic Workflow & Approval Engine
+//
+// Leave, Overtime, Mission/Travel, Expense Claims, and Profile Changes all
+// route through this ONE engine rather than five bespoke approval systems.
+// Phase 1 ships the engine itself; Phase 2+ modules register their request
+// types against it and supply their own payload/validation, not their own
+// approval logic.
+// ---------------------------------------------------------------------------
+
+enum RequestType {
+  LEAVE
+  OVERTIME
+  TRAVEL
+  EXPENSE
+  PROFILE_CHANGE
+}
+
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  IN_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalActionType {
+  APPROVE
+  REJECT
+  DELEGATE
+}
+
+/// The configured approval chain for one request type within one entity —
+/// e.g. "Leave requests in Entity A go: Manager -> HR Admin".
+model WorkflowDefinition {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  requestType RequestType @map("request_type")
+  name        String
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  steps    WorkflowStepDefinition[]
+  requests WorkflowRequest[]
+
+  @@unique([entityId, requestType])
+  @@map("workflow_definitions")
+}
+
+enum ApproverType {
+  REQUESTER_MANAGER
+  ROLE
+}
+
+/// One ordered step in an approval chain. `approverType` decides how the
+/// actual approver is resolved at request time: the requester's manager
+/// (dynamic), or anyone holding a given role in the entity.
+model WorkflowStepDefinition {
+  id                   String             @id @default(uuid())
+  workflowDefinitionId String             @map("workflow_definition_id")
+  workflowDefinition   WorkflowDefinition @relation(fields: [workflowDefinitionId], references: [id], onDelete: Cascade)
+
+  stepOrder    Int          @map("step_order")
+  approverType ApproverType @map("approver_type")
+  roleId       String?      @map("role_id") // required when approverType = ROLE
+  role         Role?        @relation(fields: [roleId], references: [id])
+
+  @@unique([workflowDefinitionId, stepOrder])
+  @@map("workflow_step_definitions")
+}
+
+/// One submitted request moving through its workflow. `payload` holds the
+/// request-type-specific fields (leave dates, expense amount, ...) — the
+/// engine itself never needs to know their shape.
+model WorkflowRequest {
+  id       String      @id @default(uuid())
+  entityId String      @map("entity_id")
+  entity   LegalEntity @relation(fields: [entityId], references: [id])
+
+  workflowDefinitionId String             @map("workflow_definition_id")
+  workflowDefinition   WorkflowDefinition @relation(fields: [workflowDefinitionId], references: [id])
+
+  requestedById String   @map("requested_by_id")
+  requestedBy   Employee @relation("RequestedBy", fields: [requestedById], references: [id])
+
+  requestType RequestType   @map("request_type")
+  status      RequestStatus @default(DRAFT)
+  currentStep Int           @default(0) @map("current_step")
+  payload     Json
+
+  submittedAt DateTime? @map("submitted_at")
+  decidedAt   DateTime? @map("decided_at")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  approvals WorkflowApproval[]
+
+  @@index([entityId])
+  @@index([requestedById])
+  @@index([status])
+  @@map("workflow_requests")
+}
+
+/// Immutable record of each approve/reject/delegate action taken on a
+/// request — this IS the approval audit trail for the workflow engine.
+model WorkflowApproval {
+  id        String          @id @default(uuid())
+  requestId String          @map("request_id")
+  request   WorkflowRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  stepOrder  Int                @map("step_order")
+  approverId String             @map("approver_id")
+  approver   Employee           @relation(fields: [approverId], references: [id])
+  action     ApprovalActionType
+  comment    String?
+  decidedAt  DateTime           @default(now()) @map("decided_at")
+
+  @@index([requestId])
+  @@map("workflow_approvals")
+}
+
+// ---------------------------------------------------------------------------
+// Audit trail — append-only, never updated or deleted by application code
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id          String  @id @default(uuid())
+  actorUserId String? @map("actor_user_id")
+  actor       User?   @relation(fields: [actorUserId], references: [id])
+
+  entityType String @map("entity_type") // e.g. "Employee", "WorkflowRequest"
+  entityId   String @map("entity_id")
+  action     String // e.g. "CREATE", "UPDATE", "APPROVE"
+  before     Json?
+  after      Json?
+
+  occurredAt DateTime @default(now()) @map("occurred_at")
+
+  @@index([entityType, entityId])
+  @@index([occurredAt])
+  @@map("audit_logs")
+}

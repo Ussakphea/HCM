@@ -13,7 +13,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: [["html", { open: "never" }]],
   use: {
-    baseURL: process.env.CORE_HR_URL ?? "http://localhost:3000",
+    baseURL: process.env.CORE_HR_URL ?? "http://localhost:3001",
     trace: "on-first-retry",
   },
   projects: [

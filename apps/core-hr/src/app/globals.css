@@ -1,26 +1,41 @@
 @import "tailwindcss";
 
+/*
+ * Mirrors packages/design-system/src/tokens.ts — Tailwind v4's CSS-based
+ * config can't import the TS source directly, so these are kept in sync by
+ * hand for now. A generated-CSS bridge is worth building once a third app
+ * needs these tokens, not before.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --color-bg: #f4f6f6;
+  --color-bg-panel: #ffffff;
+  --color-ink: #16211f;
+  --color-ink-dim: #4b5a57;
+  --color-border: #d7dede;
+  --color-accent: #2f6f6b;
+  --color-accent-strong: #1e4f4c;
+  --color-red: #a6423a;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--color-bg);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --color-bg: #10171a;
+    --color-bg-panel: #16211f;
+    --color-ink: #e7eeec;
+    --color-ink-dim: #9fb0ac;
+    --color-border: #2a3835;
+    --color-accent: #5fbdb6;
+    --color-accent-strong: #7fd1ca;
+    --color-red: #e08579;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
 }
